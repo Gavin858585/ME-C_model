@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Everllence ME-C 主機起動空氣系統與自動控制教學模型 (ECS / MOP HMI)</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top MOP Status Header -->
+    <header class="mop-header">
+      <div class="brand-block">
+        <div class="brand-badge">EVERLLENCE ME-C</div>
+        <div>
+          <h1>大型二行程船舶柴油主機 — 起動空氣與自動控制教學系統</h1>
+          <div class="sub-title">6G70ME-C10.5 | ECS (MOP / EICU / ECU / CCU / ACU) + PLC Control &amp; Monitoring Simulator</div>
+        </div>
+      </div>
+
+      <div class="header-telemetry">
+        <div class="kpi-pill" id="kpi-state-pill">
+          <span class="kpi-label">SYSTEM STATE</span>
+          <span class="kpi-value" id="hdr-state">IDLE / READY</span>
+        </div>
+        <div class="kpi-pill">
+          <span class="kpi-label">STATION / MODE</span>
+          <span class="kpi-value" id="hdr-mode">BRIDGE / AUTO</span>
+        </div>
+        <div class="kpi-pill">
+          <span class="kpi-label">DIRECTION</span>
+          <span class="kpi-value" id="hdr-dir">STOP</span>
+        </div>
+        <div class="kpi-pill">
+          <span class="kpi-label">ENGINE SPEED</span>
+          <span class="kpi-value mono" id="hdr-rpm">0.0 RPM</span>
+        </div>
+        <div class="kpi-pill">
+          <span class="kpi-label">START AIR</span>
+          <span class="kpi-value mono" id="hdr-air">30.0 bar</span>
+        </div>
+        <div class="kpi-pill" id="kpi-comm-pill">
+          <span class="kpi-label">ECS LINK</span>
+          <span class="kpi-value" id="hdr-comm">ONLINE</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Active Alarm / Comm Loss Banner -->
+    <div class="alarm-banner hidden" id="comm-loss-banner">
+      <span class="banner-tag">COMM FAULT</span>
+      <span class="banner-msg">ECS / PLC 通訊中斷 (Watchdog Timeout) — HMI 顯示數據為非即時凍結值 (DATA INVALID / STALE)</span>
+      <button class="btn btn-xs btn-light" onclick="window.appUI.toggleCommLoss()">恢復通訊</button>
+    </div>
+
+    <div class="alarm-banner alarm-critical hidden" id="active-alarm-banner">
+      <span class="banner-tag" id="banner-alm-sev">ALARM</span>
+      <span class="banner-msg" id="banner-alm-text">無作用中警報</span>
+      <div class="banner-actions">
+        <button class="btn btn-xs btn-warning" onclick="window.appUI.ackAllAlarms()">確認警報 (ACK)</button>
+        <button class="btn btn-xs btn-light" onclick="window.appUI.manualReset()">人工復歸 (RESET)</button>
+      </div>
+    </div>
+
+    <!-- Navigation Tabs & Teaching Fault Injection Quick Strip -->
+    <div class="toolbar-row">
+      <nav class="tab-nav" role="tablist">
+        <button class="tab-btn active" data-tab="overview">1. 系統總覽 &amp; P&amp;ID 流程</button>
+        <button class="tab-btn" data-tab="control">2. 操作台 &amp; 許可互鎖矩陣</button>
+        <button class="tab-btn" data-tab="plc">3. PLC 順序 / 計時器 / AD-DA</button>
+        <button class="tab-btn" data-tab="trends">4. 即時趨勢圖 (Trends)</button>
+        <button class="tab-btn" data-tab="alarms">5. 警報與事件紀錄 (<span id="tab-alm-count">0</span>)</button>
+      </nav>
+
+      <div class="sim-controls">
+        <label class="toggle-chip" title="模擬通訊中斷，HMI數值標示無效/非即時">
+          <input type="checkbox" id="chk-comm-loss" />
+          <span>通訊中斷</span>
+        </label>
+        <button class="btn btn-sm btn-secondary" id="btn-sim-pause">暫停模擬</button>
+        <button class="btn btn-sm btn-outline" id="btn-reset-sim">重置模型初始狀態</button>
+      </div>
+    </div>
+
+    <!-- Main Workspace: Left Main Views + Right Teaching Fault & Scenario Panel -->
+    <div class="workspace-grid">
+      <main class="main-stage">
+        <!-- TAB 1: OVERVIEW & P&ID MIMIC -->
+        <section class="tab-panel active" id="tab-overview">
+          <!-- Step Sequence Bar -->
+          <div class="card sequence-card">
+            <div class="card-header">
+              <h2>ME-C 自動起動控制順序狀態機 (Sequence Tracker)</h2>
+              <div class="seq-meta">
+                <span>目前步驟：<strong id="seq-step-label">STEP 0 — 待機 (IDLE)</strong></span>
+                <span class="badge badge-info" id="seq-sub-msg">等待起動命令</span>
+              </div>
+            </div>
+            <div class="stepper" id="sequence-stepper">
+              <div class="step-node" data-step="0"><span class="step-num">0</span><span>待機<br><small>IDLE</small></span></div>
+              <div class="step-node" data-step="1"><span class="step-num">1</span><span>許可檢查<br><small>PERMISSIVE</small></span></div>
+              <div class="step-node" data-step="2"><span class="step-num">2</span><span>慢轉檢漏<br><small>SLOW TURN</small></span></div>
+              <div class="step-node" data-step="3"><span class="step-num">3</span><span>主閥供氣<br><small>AIR CRANK</small></span></div>
+              <div class="step-node" data-step="4"><span class="step-num">4</span><span>噴油點火<br><small>IGNITION</small></span></div>
+              <div class="step-node" data-step="5"><span class="step-num">5</span><span>運轉切氣<br><small>RUNNING</small></span></div>
+              <div class="step-node step-fault-node" data-step="9"><span class="step-num">!</span><span>鎖定/停機<br><small>LOCKOUT/FAULT</small></span></div>
+            </div>
+          </div>
+
+          <div class="overview-split">
+            <!-- Interactive P&ID Mimic -->
+            <div class="card mimic-card">
+              <div class="card-header">
+                <h2>起動空氣與控制系統 P&amp;ID 動態模擬圖</h2>
+                <div class="legend-inline">
+                  <span><i class="dot dot-air30"></i> 30 bar 起動空氣</span>
+                  <span><i class="dot dot-air7"></i> 7 bar 控制空氣</span>
+                  <span><i class="dot dot-hps"></i> 300 bar HPS伺服油</span>
+                  <span><i class="dot dot-lo"></i> 滑油 / 掃氣</span>
+                </div>
+              </div>
+              <div class="svg-wrap" id="pid-container">
+                <!-- Rendered/updated dynamically by ui_renderer.js -->
+              </div>
+            </div>
+
+            <!-- Live Readouts, Timers, Counters & 6-Cyl Firing -->
+            <div class="side-telemetry-col">
+              <div class="card">
+                <div class="card-header">
+                  <h2>關鍵製程參數 (Process Telemetry)</h2>
+                  <span class="quality-badge" id="telemetry-quality-badge">GOOD</span>
+                </div>
+                <div class="gauge-grid">
+                  <div class="metric-box">
+                    <span class="m-label">主起動空氣壓力 (PT-01)</span>
+                    <span class="m-val mono" id="val-air-rec">30.0 <small>bar</small></span>
+                    <div class="bar-track"><div class="bar-fill" id="bar-air-rec"></div></div>
+                    <span class="m-sub">警報 &lt; 25.0 | 許可 &ge; 15.0 bar</span>
+                  </div>
+                  <div class="metric-box">
+                    <span class="m-label">控制空氣壓力 (PT-02)</span>
+                    <span class="m-val mono" id="val-air-ctrl">7.0 <small>bar</small></span>
+                    <div class="bar-track"><div class="bar-fill" id="bar-air-ctrl"></div></div>
+                    <span class="m-sub">警報 &lt; 5.5 | 許可 &ge; 5.0 bar</span>
+                  </div>
+                  <div class="metric-box">
+                    <span class="m-label">主機滑油壓力 (PT-03)</span>
+                    <span class="m-val mono" id="val-lo">2.8 <small>bar</small></span>
+                    <div class="bar-track"><div class="bar-fill" id="bar-lo"></div></div>
+                    <span class="m-sub">許可 &ge; 1.8 | 跳脫 &lt; 1.2 bar</span>
+                  </div>
+                  <div class="metric-box">
+                    <span class="m-label">HPS 伺服油壓 (PT-04)</span>
+                    <span class="m-val mono" id="val-hps">280 <small>bar</small></span>
+                    <div class="bar-track"><div class="bar-fill" id="bar-hps"></div></div>
+                    <span class="m-sub">ME-C 許可 &ge; 180 bar</span>
+                  </div>
+                  <div class="metric-box">
+                    <span class="m-label">主機轉速 / 目標轉速</span>
+                    <span class="m-val mono" id="val-rpm">0.0 <small>RPM</small></span>
+                    <div class="bar-track"><div class="bar-fill bar-rpm" id="bar-rpm"></div></div>
+                    <span class="m-sub" id="val-rpm-sub">點火: 18 | 運轉: 28 | 超速: 95</span>
+                  </div>
+                  <div class="metric-box">
+                    <span class="m-label">燃油指數命令 (FIVA Index)</span>
+                    <span class="m-val mono" id="val-fuel">0.0 <small>%</small></span>
+                    <div class="bar-track"><div class="bar-fill bar-fuel" id="bar-fuel"></div></div>
+                    <span class="m-sub" id="val-fuel-sub">CCU 噴射致能: OFF</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 6-Cylinder Crank & CCU Firing Monitor -->
+              <div class="card">
+                <div class="card-header">
+                  <h2>6缸 CCU 起動閥與 FIVA 點火監控</h2>
+                  <span class="mono badge badge-neutral" id="crank-angle-readout">CRANK: 0°</span>
+                </div>
+                <div class="cyl-grid" id="cylinder-monitor"></div>
+                <div class="firing-note">點火順序：正車 1-5-3-6-2-4 ／ 倒車 1-4-2-6-3-5</div>
+              </div>
+
+              <!-- Quick Timer & Counter Summary -->
+              <div class="card">
+                <div class="card-header">
+                  <h2>PLC 計時器與計數器摘要</h2>
+                </div>
+                <div class="mini-tc-grid">
+                  <div class="tc-item"><span>失敗次數 C_FAIL</span><strong class="mono" id="ov-c-fail">0 / 3</strong></div>
+                  <div class="tc-item"><span>累積起動 C_TOTAL</span><strong class="mono" id="ov-c-total">0</strong></div>
+                  <div class="tc-item"><span>起動時間窗 T_START</span><strong class="mono" id="ov-t-start">0.0 / 8.0s</strong></div>
+                  <div class="tc-item"><span>閥門回授 T_VALVE</span><strong class="mono" id="ov-t-valve">0.0 / 3.0s</strong></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: CONTROL DESK & PERMISSIVE INTERLOCK MATRIX -->
+        <section class="tab-panel" id="tab-control">
+          <div class="control-grid">
+            <!-- Left: Station, Mode & Telegraph -->
+            <div class="card">
+              <div class="card-header">
+                <h2>控制站選擇與模式切換 (Station &amp; Mode)</h2>
+                <span class="badge badge-info" id="ctrl-lock-badge">BRIDGE REMOTE</span>
+              </div>
+
+              <div class="control-group">
+                <label class="group-label">1. 控制權位置 (Control Station — Local / Remote)</label>
+                <div class="btn-group-3">
+                  <button class="seg-btn active" data-station="BRIDGE">駕駛台 (Bridge Remote)</button>
+                  <button class="seg-btn" data-station="ECR">機艙集控室 (ECR MOP)</button>
+                  <button class="seg-btn" data-station="LOP">機旁操作箱 (LOP Local)</button>
+                </div>
+                <p class="hint-text" id="station-hint">目前由駕駛台遠端遙控 (Remote)，機旁 LOP 處於待機。</p>
+              </div>
+
+              <div class="control-group">
+                <label class="group-label">2. 控制模式 (Auto / Manual)</label>
+                <div class="btn-group-2">
+                  <button class="seg-btn active" data-mode="AUTO">AUTO 自動順序起動</button>
+                  <button class="seg-btn" data-mode="MANUAL">MANUAL 手動分段控制</button>
+                </div>
+                <p class="hint-text" id="mode-hint">AUTO：執行許可檢查 → 慢轉 → 開主起動閥 → 點火 → 切氣。MANUAL：由操作員手動操作各執行鍵。</p>
+              </div>
+
+              <div class="control-group">
+                <label class="group-label">3. 遠端車鐘命令 (Engine Telegraph — Ahead / Stop / Astern)</label>
+                <div class="telegraph-board" id="telegraph-board">
+                  <button class="tele-btn tele-ahead" data-dir="AHEAD" data-notch="NAV_FULL" data-rpm="90">NAV FULL AHEAD (90 RPM)</button>
+                  <button class="tele-btn tele-ahead" data-dir="AHEAD" data-notch="FULL" data-rpm="82">FULL AHEAD (82 RPM)</button>
+                  <button class="tele-btn tele-ahead" data-dir="AHEAD" data-notch="HALF" data-rpm="65">HALF AHEAD (65 RPM)</button>
+                  <button class="tele-btn tele-ahead" data-dir="AHEAD" data-notch="SLOW" data-rpm="48">SLOW AHEAD (48 RPM)</button>
+                  <button class="tele-btn tele-ahead" data-dir="AHEAD" data-notch="DEAD_SLOW" data-rpm="35">DEAD SLOW AHEAD (35 RPM)</button>
+                  <button class="tele-btn tele-stop active" data-dir="STOP" data-notch="STOP" data-rpm="0">STOP ENGINE (0 RPM)</button>
+                  <button class="tele-btn tele-astern" data-dir="ASTERN" data-notch="DEAD_SLOW" data-rpm="35">DEAD SLOW ASTERN (35 RPM)</button>
+                  <button class="tele-btn tele-astern" data-dir="ASTERN" data-notch="SLOW" data-rpm="48">SLOW ASTERN (48 RPM)</button>
+                  <button class="tele-btn tele-astern" data-dir="ASTERN" data-notch="HALF" data-rpm="60">HALF ASTERN (60 RPM)</button>
+                  <button class="tele-btn tele-astern" data-dir="ASTERN" data-notch="FULL" data-rpm="72">FULL ASTERN (72 RPM)</button>
+                </div>
+              </div>
+
+              <div class="control-group">
+                <label class="group-label">4. 手動 / LOP 現場操作按鈕 (Manual &amp; Local Pushbuttons)</label>
+                <div class="manual-ops-grid">
+                  <div class="dir-select-row">
+                    <button class="btn btn-sm btn-outline" id="btn-man-ahead">選擇正車 (AHEAD)</button>
+                    <button class="btn btn-sm btn-outline" id="btn-man-astern">選擇倒車 (ASTERN)</button>
+                  </div>
+                  <div class="act-btn-row">
+                    <button class="btn btn-info" id="btn-man-slowturn">手動慢轉 (Slow Turn)</button>
+                    <button class="btn btn-success" id="btn-man-airstart">開啟主起動閥 (Air Start)</button>
+                    <button class="btn btn-warning" id="btn-man-fuel">致能供油 (Fuel On)</button>
+                    <button class="btn btn-secondary" id="btn-man-stop">停機 (Stop)</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="control-group safety-btn-row">
+                <button class="btn btn-danger btn-lg" id="btn-estop">緊急停機 (E-STOP)</button>
+                <button class="btn btn-primary btn-lg" id="btn-manual-reset">故障人工復歸 (MANUAL RESET)</button>
+              </div>
+            </div>
+
+            <!-- Right: Start Permissive Matrix, Auxiliaries & Interlocks -->
+            <div class="right-ctrl-col">
+              <div class="card">
+                <div class="card-header">
+                  <h2>起動許可矩陣 (Start Permissive &amp; Interlock Matrix)</h2>
+                  <span class="badge" id="perm-summary-badge">ALL OK</span>
+                </div>
+                <div class="permissive-list" id="permissive-matrix"></div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <h2>輔機狀態與氣源調整 (Auxiliary &amp; Plant Controls)</h2>
+                </div>
+                <div class="aux-controls-grid">
+                  <div class="aux-row">
+                    <span>主空氣壓縮機 (Air Compressor)</span>
+                    <div class="aux-actions">
+                      <label class="toggle-chip"><input type="checkbox" id="chk-auto-comp" checked /><span>自動補氣</span></label>
+                      <button class="btn btn-xs btn-outline" id="btn-bleed-air">洩放氣壓 (-4 bar)</button>
+                    </div>
+                  </div>
+                  <div class="aux-row">
+                    <span>盤車機狀態 (Turning Gear)</span>
+                    <button class="btn btn-xs btn-outline" id="btn-toggle-turning">切換盤車機嚙合</button>
+                  </div>
+                  <div class="aux-row">
+                    <span>主滑油泵 (Main L.O. Pump)</span>
+                    <button class="btn btn-xs btn-outline" id="btn-toggle-lo">運轉中 (ON)</button>
+                  </div>
+                  <div class="aux-row">
+                    <span>HPS 液壓伺服油泵 (ME-C HPS)</span>
+                    <button class="btn btn-xs btn-outline" id="btn-toggle-hps">運轉中 (ON)</button>
+                  </div>
+                  <div class="aux-row">
+                    <span>輔助掃氣鼓風機 (Aux Blowers)</span>
+                    <button class="btn btn-xs btn-outline" id="btn-toggle-blower">運轉中 (ON)</button>
+                  </div>
+                  <div class="aux-row">
+                    <span>冷機狀態 (停機 &gt; 30 分鐘需慢轉)</span>
+                    <label class="toggle-chip"><input type="checkbox" id="chk-cold-engine" checked /><span>啟用起動前慢轉</span></label>
+                  </div>
+                  <div class="aux-row">
+                    <label for="rng-air-press">手動調整起動空氣壓力 (<span id="lbl-rng-air">30.0</span> bar)</label>
+                    <input type="range" id="rng-air-press" min="0" max="34" step="0.5" value="30" />
+                  </div>
+                  <div class="aux-row">
+                    <label for="rng-ctrl-press">手動調整控制空氣壓力 (<span id="lbl-rng-ctrl">7.0</span> bar)</label>
+                    <input type="range" id="rng-ctrl-press" min="0" max="10" step="0.2" value="7.0" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3: PLC LOGIC, TIMERS, COUNTERS & AD/DA -->
+        <section class="tab-panel" id="tab-plc">
+          <div class="plc-grid">
+            <!-- PLC Ladder / Boolean Rungs -->
+            <div class="card">
+              <div class="card-header">
+                <h2>PLC 關鍵控制邏輯階梯監控 (Ladder / Interlock Rungs)</h2>
+                <span class="mono badge badge-info">SCAN: 100 ms</span>
+              </div>
+              <div class="ladder-list" id="plc-ladder-view"></div>
+            </div>
+
+            <!-- Timers & Counters Table -->
+            <div class="card">
+              <div class="card-header">
+                <h2>PLC 計時器 (Timers) 與計數器 (Counters)</h2>
+              </div>
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>代號</th>
+                    <th>功能說明</th>
+                    <th>目前值 / 設定值</th>
+                    <th>狀態</th>
+                  </tr>
+                </thead>
+                <tbody id="tc-table-body"></tbody>
+              </table>
+
+              <div class="sub-section-title">主起動閥數位 I/O 回授狀態 (DI / DO)</div>
+              <div class="dio-grid" id="dio-status-grid"></div>
+            </div>
+
+            <!-- AD / DA Conversion Module -->
+            <div class="card full-span">
+              <div class="card-header">
+                <h2>類比訊號 AD / DA 轉換監控模組 (12-bit 0–4095 &amp; 4–20 mA 工程量換算)</h2>
+                <span class="mono badge badge-neutral">ADC: I = 4 + 16×(PV-LRV)/(URV-LRV) | Raw = round(4095×I/20)</span>
+              </div>
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>通道 (Channel)</th>
+                    <th>感測器 / 致動器名稱</th>
+                    <th>類型</th>
+                    <th>量程 (LRV–URV)</th>
+                    <th>標準電流 / 電壓</th>
+                    <th>12-bit Raw Count</th>
+                    <th>工程數值 (PV)</th>
+                    <th>訊號品質</th>
+                  </tr>
+                </thead>
+                <tbody id="adda-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: TRENDS -->
+        <section class="tab-panel" id="tab-trends">
+          <div class="card trend-card">
+            <div class="card-header">
+              <h2>主機起動過程即時趨勢圖 (Real-Time Multi-Channel Trend Recorder)</h2>
+              <div class="trend-controls">
+                <span class="legend-inline">
+                  <span><i class="dot" style="background:#38bdf8"></i> RPM (0–100)</span>
+                  <span><i class="dot" style="background:#f59e0b"></i> 起動空氣 bar (0–35)</span>
+                  <span><i class="dot" style="background:#10b981"></i> 燃油指數 % (0–100)</span>
+                  <span><i class="dot" style="background:#a78bfa"></i> 滑油壓力 bar (0–5)</span>
+                </span>
+                <button class="btn btn-xs btn-outline" id="btn-clear-trend">清除趨勢</button>
+              </div>
+            </div>
+            <div class="canvas-wrap">
+              <canvas id="trend-canvas" width="1000" height="400"></canvas>
+            </div>
+            <div class="trend-footer" id="trend-cursor-info">
+              採樣週期：100 ms | 顯示窗口：最近 60 秒起動動態曲線（可清楚觀察慢轉平台、主起動閥壓降、點火加速與切氣點）。
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 5: ALARMS & EVENT LOG -->
+        <section class="tab-panel" id="tab-alarms">
+          <div class="alarms-split">
+            <div class="card">
+              <div class="card-header">
+                <h2>作用中與鎖存警報清單 (Active &amp; Latched Alarms)</h2>
+                <div class="banner-actions">
+                  <button class="btn btn-xs btn-warning" onclick="window.appUI.ackAllAlarms()">全部確認 (ACK)</button>
+                  <button class="btn btn-xs btn-primary" onclick="window.appUI.manualReset()">人工復歸 (RESET)</button>
+                </div>
+              </div>
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>時間</th>
+                    <th>代碼</th>
+                    <th>等級</th>
+                    <th>警報內容與處置提示</th>
+                    <th>狀態</th>
+                  </tr>
+                </thead>
+                <tbody id="active-alarms-body"></tbody>
+              </table>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>系統事件與操作歷史紀錄 (Event &amp; Sequence Log)</h2>
+                <div class="banner-actions">
+                  <button class="btn btn-xs btn-outline" id="btn-export-csv">匯出 CSV 報表</button>
+                  <button class="btn btn-xs btn-outline" id="btn-clear-events">清除紀錄</button>
+                </div>
+              </div>
+              <div class="event-log-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>時間戳記</th>
+                      <th>類別</th>
+                      <th>事件描述</th>
+                    </tr>
+                  </thead>
+                  <tbody id="event-log-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Right Sidebar: Teaching Scenarios & Fault Injection -->
+      <aside class="fault-sidebar card">
+        <div class="card-header">
+          <h2>教學情境與故障注入</h2>
+        </div>
+        <p class="sidebar-desc">點選下方情境即可執行專題演示或注入故障，測試 PLC 安全邏輯與人工復歸條件。</p>
+
+        <div class="sidebar-section">
+          <div class="sidebar-sec-title">一鍵標準演示情境</div>
+          <button class="scenario-btn scenario-ok" data-scenario="auto_cold_start">▶ 標準自動起動 (含慢轉檢漏)</button>
+          <button class="scenario-btn scenario-ok" data-scenario="auto_warm_start">▶ 熱機快速起動 (略過慢轉)</button>
+          <button class="scenario-btn scenario-info" data-scenario="reverse_maneuver">⇄ 正車運轉中換向倒車測試</button>
+        </div>
+
+        <div class="sidebar-section">
+          <div class="sidebar-sec-title">故障注入開關 (Fault Injection)</div>
+          <div class="fault-toggles" id="fault-toggle-list">
+            <label class="fault-item">
+              <input type="checkbox" data-fault="msvStuckClosed" />
+              <div>
+                <strong>主起動閥卡死關閉 (Open Fail)</strong>
+                <small>下令開啟後超過 3s 無開閥回授</small>
+              </div>
+            </label>
+            <label class="fault-item">
+              <input type="checkbox" data-fault="msvStuckOpen" />
+              <div>
+                <strong>主起動閥卡死開啟 (Close Fail)</strong>
+                <small>切氣關閉後超過 3s 無關閥回授</small>
+              </div>
+            </label>
+            <label class="fault-item">
+              <input type="checkbox" data-fault="noIgnition" />
+              <div>
+                <strong>點火/供油失敗 (測試 3 次鎖定)</strong>
+                <small>觸發 Repeated Start 累計達 3 次進入 Lockout</small>
+              </div>
+            </label>
+            <label class="fault-item">
+              <input type="checkbox" data-fault="hydraulicLock" />
+              <div>
+                <strong>慢轉氣缸液壓鎖死</strong>
+                <small>慢轉轉速異常滯留，觸發 Slow Turn Fail</small>
+              </div>
+            </label>
+            <label class="fault-item">
+              <input type="checkbox" data-fault="dirConflict" />
+              <div>
+                <strong>正/倒車雙訊號同時成立</strong>
+                <small>測試 Ahead/Astern XOR 方向互鎖</small>
+              </div>
+            </label>
+            <label class="fault-item">
+              <input type="checkbox" data-fault="sensorWireBreak" />
+              <div>
+                <strong>感測器 4-20mA 斷線 (PT-01)</strong>
+                <small>ADC 降至 0mA 並鎖存感測器故障</small>
+              </div>
+            </label>
+            <label class="fault-item">
+              <input type="checkbox" data-fault="overspeedTest" />
+              <div>
+                <strong>調速器失控超速 (&gt; 95 RPM)</strong>
+                <small>觸發 Overspeed Trip 跳脫並鎖存</small>
+              </div>
+            </label>
+          </div>
+          <button class="btn btn-sm btn-outline full-width" id="btn-clear-faults">清除全部故障注入</button>
+        </div>
+
+        <div class="sidebar-section">
+          <div class="sidebar-sec-title">目前鎖存與輸出狀態</div>
+          <div class="latch-box" id="sidebar-latch-status">
+            <div>安全輸出鎖存：<strong id="sb-safety-latch">NORMAL</strong></div>
+            <div>起動鎖定 (Lockout)：<strong id="sb-lockout">NO</strong></div>
+            <div>DO 主起動閥：<strong id="sb-do-msv">OFF</strong></div>
+            <div>DO 燃油致能：<strong id="sb-do-fuel">OFF</strong></div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script src="engine_model.js"></script>
+  <script src="ui_renderer.js"></script>
+</body>
+</html>
